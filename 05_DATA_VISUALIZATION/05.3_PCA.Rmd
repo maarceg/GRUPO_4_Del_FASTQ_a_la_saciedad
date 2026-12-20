@@ -1,0 +1,64 @@
+# Principal Component Analysis (PCA) 
+
+Principal Component Analysis (PCA) was performed using normalized gene expression data from the 37 analyzed genes. 
+
+A log2 transformation was applied to reduce the influence of highly expressed genes. 
+
+The first two principal components (PC1 and PC2) were used to visualize similarities and differences between obese and normal-weight samples. 
+
+Due to the simulated nature of the dataset, samples with identical expression profiles overlap at the same position in the PCA plot.
+
+# CODE
+
+Resume la expresión de los 37 genes en dos ejes (PC1 y PC2) para ver **qué muestras se
+parecen entre sí**. Si los grupos se separan, la diferencia entre Obeso1 y Normopeso es
+la principal fuente de variación. El porcentaje de cada eje indica cuánta variación explica.
+
+```{r pca}
+# log2 para que los genes muy expresados no dominen el análisis
+log_norm <- log2(norm + 1)
+
+# prcomp espera las muestras en filas, por eso se transpone con t()
+pca <- prcomp(t(log_norm))
+var_exp <- round(100 * pca$sdev^2 / sum(pca$sdev^2), 1)
+
+pca_df <- data.frame(PC1 = pca$x[, 1], PC2 = pca$x[, 2],
+                     Muestra = sub("Simpson", "", rownames(pca$x)),
+                     Grupo = grupos$Grupo)
+
+# Muestras con perfiles idénticos (datos simulados) caen en el mismo punto:
+# se juntan sus nombres en una sola etiqueta
+pca_df$x <- round(pca_df$PC1, 3)
+pca_df$y <- round(pca_df$PC2, 3)
+etiq_pca <- aggregate(Muestra ~ x + y + Grupo, data = pca_df, FUN = paste, collapse = " y ")
+etiq_pca$n <- aggregate(Muestra ~ x + y + Grupo, data = pca_df, FUN = length)$Muestra
+etiq_pca$etiqueta <- ifelse(etiq_pca$n > 1,
+                            paste0(etiq_pca$Muestra, "\n(", etiq_pca$n, " muestras superpuestas)"),
+                            etiq_pca$Muestra)
+
+ggplot(etiq_pca, aes(x = x, y = y, colour = Grupo)) +
+  geom_point(aes(size = factor(n))) +
+  geom_text(aes(label = etiqueta), vjust = -0.9, lineheight = 0.9, size = 3.5, show.legend = FALSE) +
+  scale_size_manual(values = c("1" = 4, "2" = 7), name = "Nº de muestras") +
+  scale_x_continuous(expand = expansion(mult = 0.35)) +
+  scale_colour_manual(values = c(Normopeso = "#009E73", Obeso1 = "#E69F00")) +
+  scale_y_continuous(expand = expansion(mult = 0.2)) +
+  labs(x = paste0("PC1 (", var_exp[1], " %)"),
+       y = paste0("PC2 (", var_exp[2], " %)"),
+       title = "PCA de las muestras",
+       subtitle = "5 muestras: los perfiles idénticos se superponen en el mismo punto") +
+  theme_bw(base_size = 12)
+
+ggsave("PCA.png", width = 7, height = 5, dpi = 300)
+```
+
+```{r pca_tabla}
+knitr::kable(pca_df[, c("Muestra", "Grupo", "PC1", "PC2")], digits = 3, row.names = FALSE,
+             caption = "Coordenadas de cada muestra en la PCA.")
+```
+
+**Interpretación:** PC1 explica el `r var_exp[1]` % de la variación y separa completamente
+Obeso1 de Normopeso, por lo que el grupo es la principal fuente de variación. Abraham y Homer
+tienen perfiles idénticos, al igual que Bart y Maggie; Lisa se separa ligeramente en PC2 por sus
+valores de LEPR y MC4R. Esta ausencia de variabilidad dentro de cada grupo refleja el carácter
+simulado de los datos y no la variabilidad biológica esperable en muestras reales.
