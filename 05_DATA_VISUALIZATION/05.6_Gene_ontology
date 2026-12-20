@@ -1,0 +1,9 @@
+# Gene Ontology (GO) 
+
+The functional enrichment analysis using Gene Ontology (GO) identifies the biological processes (BP) in which differentially expressed genes are involved.  
+
+Significant genes are selected based on their adjusted p-value (padj < 0.05),  and the enrichGO function is used with the human gene database.  
+
+The simplify() function is then applied to remove redundant terms, and the 10 most significant biological processes are selected.  
+
+Finally, the contribution of upregulated and downregulated genes to each process is analysed, helping to identify the biological functions potentially affected by the experiment. 
