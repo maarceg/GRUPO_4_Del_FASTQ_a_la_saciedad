@@ -1,0 +1,579 @@
+---
+title: "Expresión diferencial en genes de obesidad (RNA-seq simulado)"
+subtitle: "Actividad 2. Obeso1 vs Normopeso"
+author: "Grupo 4 - BIOINFORMÁTICA"
+date: "`r format(Sys.Date(), '%d/%m/%Y')`"
+lang: es
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    number_sections: true
+    code_folding: show
+    theme: flatly
+    highlight: tango
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+if (!interactive()) View <- function(x, ...) invisible(x)
+```
+
+# Paquetes necesarios
+
+Instalación (solo la primera vez, desde la consola de R):
+
+```{r instalar, eval=FALSE}
+install.packages(c("rmarkdown", "knitr", "ggplot2", "pheatmap", "BiocManager"))
+BiocManager::install(c("tximport", "DESeq2", "edgeR",
+                       "clusterProfiler", "ReactomePA", "org.Hs.eg.db", "enrichplot"))
+```
+
+Herramientas de terminal (instaladas con conda): FastQC 0.13.0, MultiQC 1.35,
+BBTools 40.07 (`repair.sh`) y Salmon 2.13.0.
+
+# Diseño experimental
+
+Comparación **Obeso1** (Abraham y Homer Simpson) vs **Normopeso** (Bart, Lisa y Maggie Simpson).
+
+```{r diseno}
+design <- read.csv("Design.csv")
+knitr::kable(design)
+```
+
+# Control de calidad
+
+```{bash, eval=FALSE}
+conda create -n simpsons -c conda-forge -c bioconda fastqc multiqc salmon bbmap
+conda activate simpsons
+
+mkdir -p QC/fastqc
+fastqc Fastqs/*.fastq.gz --outdir QC/fastqc -t 4
+multiqc QC/fastqc --outdir QC/multiqc
+```
+
+~1.300 lecturas por fichero, Phred ~36 en toda la lectura y adaptadores < 2 %: no se recortaron las lecturas.
+
+# Sincronización de lecturas pareadas
+
+Los ficheros R1 y R2 no estaban en el mismo orden:
+
+```{bash, eval=FALSE}
+paste <(gzcat Fastqs/AbrahamSimpson_R1.fastq.gz | awk 'NR%4==1' | sed 's#/1$##') \
+      <(gzcat Fastqs/AbrahamSimpson_R2.fastq.gz | awk 'NR%4==1' | sed 's#/2$##') \
+  | awk '$1!=$2 {print NR": "$0}' | head -3
+```
+
+```{bash, eval=FALSE}
+mkdir -p Repaired
+for m in AbrahamSimpson BartSimpson HomerSimpson LisaSimpson MaggieSimpson MargeSimpson PattyBouvier SelmaBouvier; do
+  repair.sh in1=Fastqs/${m}_R1.fastq.gz in2=Fastqs/${m}_R2.fastq.gz \
+            out1=Repaired/${m}_R1.fastq.gz out2=Repaired/${m}_R2.fastq.gz \
+            outs=Repaired/${m}_singletons.fastq.gz repair overwrite=t 2>&1 | grep -E "Pairs|Singletons"
+done
+```
+
+1.256–1.264 pares por muestra.
+
+# Cuantificación con Salmon
+
+```{bash, eval=FALSE}
+salmon index -t Referencia.fasta -i Salmon_index -k 31
+
+for m in AbrahamSimpson BartSimpson HomerSimpson LisaSimpson MaggieSimpson MargeSimpson PattyBouvier SelmaBouvier; do
+  salmon quant -i Salmon_index -l A -1 Repaired/${m}_R1.fastq.gz -2 Repaired/${m}_R2.fastq.gz \
+    -p 4 -o Quant/${m} 2>&1 | grep "quantified"
+done
+```
+
+100 % de fragmentos asignados en todas las muestras.
+
+# Matriz de conteos (tximport)
+
+Cada gen tiene varios transcritos (706 transcritos para 37 genes). Salmon reparte las lecturas
+que mapean en varias isoformas mediante un algoritmo EM, y tximport suma los conteos de todas las
+isoformas de cada gen usando `Transcrito_a_Gen.tsv`, obteniendo una matriz de 37 genes × 8 muestras.
+
+```{r tximport}
+library(tximport)
+
+files <- file.path("Quant", design$Sample, "quant.sf")
+names(files) <- design$Sample
+tx2gene <- read.delim("Transcrito_a_Gen.tsv", header = FALSE, col.names = c("TXNAME", "GENEID"))
+
+txi <- tximport(files, type = "salmon", tx2gene = tx2gene)
+write.csv(round(txi$counts), "matriz_conteos_genes.csv")
+saveRDS(txi, "txi.rds")
+```
+
+# Expresión diferencial con DESeq2
+
+```{r deseq2}
+library(DESeq2)
+
+design$Grupo <- factor(sub("Sobrepeso/", "", design$Condition), levels = c("Normopeso", "Obeso1", "Obeso2"))
+keep <- design$Grupo %in% c("Obeso1", "Normopeso")
+txi_sub <- txi
+for (x in c("abundance", "counts", "length")) txi_sub[[x]] <- txi[[x]][, keep]
+coldata <- design[keep, ]
+rownames(coldata) <- coldata$Sample
+coldata$Grupo <- droplevels(coldata$Grupo)
+
+dds2 <- DESeqDataSetFromMatrix(round(txi_sub$counts), colData = coldata, design = ~ Grupo)
+dds2 <- estimateSizeFactors(dds2)
+dds2 <- estimateDispersionsGeneEst(dds2)
+dispersions(dds2) <- mcols(dds2)$dispGeneEst
+dds2 <- nbinomWaldTest(dds2)
+res2 <- results(dds2, contrast = c("Grupo", "Obeso1", "Normopeso"))
+
+write.csv(as.data.frame(res2[order(res2$padj), ]), "DESeq2_Obeso1_vs_Normopeso.csv")
+write.csv(counts(dds2, normalized = TRUE), "conteos_normalizados_Obeso1_vs_Normopeso.csv")
+saveRDS(dds2, "dds2.rds")
+```
+
+Al ser datos simulados, las dispersiones son casi nulas y el ajuste estándar de DESeq2 no converge;
+por eso se usan las dispersiones estimadas para cada gen.
+
+```{r deseq2_tabla}
+knitr::kable(as.data.frame(res2[which(res2$padj < 0.05), ]), digits = 4)
+```
+
+# Expresión diferencial con edgeR
+
+```{r edger}
+# -------------------------------------------------------------------------------
+#  Análisis de expresión diferenciar con edgeR
+# -------------------------------------------------------------------------------
+
+# BiocManager:: install("edgeR")
+library(edgeR)
+
+# 1. Cargar matriz de conteos y metadatos, y preparación de estas --------------
+counts <- read.csv("matriz_conteos_genes.csv")
+head(counts)
+
+rownames(counts) <- counts$X
+counts <- counts[,-1]
+head(counts)
+counts <- counts[, -c(3,7,8)] # Eliminar datos Obesos2
+
+metadata <- read.csv("Design.csv")
+head(metadata)
+
+rownames(metadata) <- metadata$Sample
+metadata <- metadata[-c(3, 7, 8),] # Borrar datos de Obesos2
+metadata <- metadata[,2, drop = FALSE] # Eliminar columnas innecesarias 'Edad' y 'Sexo'.
+head(metadata)
+metadata$Condition[metadata$Condition == "Sobrepeso/Obeso1"] = "Obeso1" # Acortar nombre
+metadata$Condition = factor(metadata$Condition, levels = c("Normopeso", "Obeso1")) # Factorizar
+
+## Info recopilada hasta ahora
+cat("Nº de genes: ", nrow(counts), "\n")
+cat("Nº de muestras: ", nrow(metadata), "\n")
+print(table(metadata$Condition)) # Nº de cada Condición
+
+# 2. Crear objeto DGEList y normalizar por TMM ---------------------------------
+dge <- DGEList(counts = counts, group = metadata$Condition)
+
+dge <- calcNormFactors(dge)  # Normalización por Trimmed Mean of M-values
+dge$samples # Comprobación tamaños de librería y factores de normalización
+
+# 3. Estimación de dispersión --------------------------------------------------
+
+design <- model.matrix(~ Condition, data = metadata)
+dge <- estimateDisp(dge, design = design)
+
+# Prueba estadística con el modelo lineal generalizado
+fit <- glmFit(dge, design = design)
+lrt <- glmLRT(fit, coef = 2)
+
+# 4. Extraer resultados y guardar ----------------------------------------------
+# Todos los genes
+res_todos <- topTags(lrt, n = Inf, adjust.method = "BH")$table
+print(res_todos)
+
+write.csv(res_todos, "edgeR_Obeso1_vs_Normopeso_37genes.csv")
+
+# Los genes más significativos
+res <- topTags(lrt, n = Inf, adjust.method = "BH", p.value = 0.05)
+print(res)
+
+write.csv(res, "edgeR_Obeso1_vs_Normopeso.csv")
+```
+
+# Comparación DESeq2 vs edgeR
+
+```{r comparacion}
+# ------------------------------------------------------------------------------
+#  Comparación de expresión diferencial con DESeq2 y edgeR
+# -------------------------------------------------------------------------------
+
+# Cargar ambas tablas de 37 genes
+edger_df  <- read.csv("edgeR_Obeso1_vs_Normopeso_37genes.csv", row.names = 1)
+deseq2_df <- read.csv("DESeq2_Obeso1_vs_Normopeso.csv", row.names = 1)
+
+# Alinear por los mismos genes
+genes_comunes <- intersect(rownames(edger_df), rownames(deseq2_df))
+
+comp <- data.frame(
+  Gen            = genes_comunes,
+  logFC_edgeR    = edger_df[genes_comunes, "logFC"],
+  log2FC_DESeq2  = deseq2_df[genes_comunes, "log2FoldChange"],
+  FDR_edgeR      = edger_df[genes_comunes, "FDR"],
+  padj_DESeq2    = deseq2_df[genes_comunes, "padj"],
+  Sig_edgeR      = edger_df[genes_comunes, "FDR"] < 0.05,
+  Sig_DESeq2     = deseq2_df[genes_comunes, "padj"] < 0.05
+)
+View(comp)
+
+# Guardar tabla comparativa completa
+write.csv(comp, "comparacion_edgeR_vs_DESeq2_37genes.csv", row.names = FALSE)
+```
+
+```{r comparacion_tabla}
+knitr::kable(comp, digits = 4, row.names = FALSE)
+```
+
+Ambos métodos identifican los mismos 9 genes diferencialmente expresados, con la misma dirección de cambio.
+
+# Visualización
+
+Los gráficos se construyen a partir de los resultados de DESeq2 guardados en CSV, por lo que
+esta sección se puede ejecutar de forma independiente con tres ficheros:
+`DESeq2_Obeso1_vs_Normopeso.csv`, `conteos_normalizados_Obeso1_vs_Normopeso.csv` y `Design.csv`.
+
+```{r graficos_datos}
+library(ggplot2)
+library(pheatmap)
+
+# Resultados de DESeq2: una fila por gen (log2FoldChange, padj...)
+res_deseq2 <- read.csv("DESeq2_Obeso1_vs_Normopeso.csv", row.names = 1)
+
+# Conteos normalizados: una fila por gen, una columna por muestra
+norm <- read.csv("conteos_normalizados_Obeso1_vs_Normopeso.csv", row.names = 1, check.names = FALSE)
+
+# Grupo de cada muestra, en el mismo orden que las columnas de 'norm'
+grupos <- read.csv("Design.csv")
+grupos <- grupos[match(colnames(norm), grupos$Sample), ]
+grupos$Grupo <- sub("Sobrepeso/", "", grupos$Condition)
+
+# Genes significativos (padj < 0,05)
+genes_de <- rownames(res_deseq2)[which(res_deseq2$padj < 0.05)]
+genes_de
+```
+
+## Volcano plot
+
+Cada punto es un gen. El eje X indica **cuánto cambia** (log2 Fold Change: positivo = más
+expresado en Obeso1; negativo = menos expresado) y el eje Y **cuán significativo es el cambio**
+(−log10 del padj: cuanto más arriba, más significativo). La línea discontinua marca padj = 0,05.
+Como los datos son simulados, los genes sin cambio tienen exactamente los mismos conteos en
+todas las muestras (log2FC = 0, padj ≈ 1) y se superponen en un único punto.
+
+```{r volcano}
+vol <- res_deseq2
+vol$gen <- rownames(vol)
+vol <- vol[!is.na(vol$padj), ]
+
+# Clasificar cada gen según su cambio
+vol$estado <- "No significativo"
+vol$estado[vol$padj < 0.05 & vol$log2FoldChange > 0] <- "Mayor en Obeso1"
+vol$estado[vol$padj < 0.05 & vol$log2FoldChange < 0] <- "Menor en Obeso1"
+
+# Varios genes tienen exactamente los mismos valores (datos simulados) y sus puntos se
+# superponen: se juntan sus nombres en una sola etiqueta para que no se pisen
+sig <- vol[vol$padj < 0.05, ]
+sig$x <- round(sig$log2FoldChange, 3)
+sig$y <- signif(sig$padj, 4)
+etiquetas <- aggregate(gen ~ x + y, data = sig, FUN = paste, collapse = ", ")
+
+ggplot(vol, aes(x = log2FoldChange, y = -log10(padj), colour = estado)) +
+  geom_hline(yintercept = -log10(0.05), linetype = "dashed", colour = "grey40") +
+  geom_vline(xintercept = 0, colour = "grey80") +
+  geom_point(size = 3, alpha = 0.8) +
+  geom_text(data = etiquetas, aes(x = x, y = -log10(y), label = gen),
+            inherit.aes = FALSE, vjust = -0.9, size = 3.2) +
+  annotate("text", x = 0, y = 0, vjust = -1.2, size = 3.2, colour = "grey30",
+           label = paste(sum(vol$estado == "No significativo"), "genes sin cambio")) +
+  scale_colour_manual(values = c("Mayor en Obeso1" = "#D55E00",
+                                 "Menor en Obeso1" = "#0072B2",
+                                 "No significativo" = "grey60")) +
+  scale_y_continuous(expand = expansion(mult = c(0.02, 0.12))) +
+  labs(x = "log2 Fold Change (Obeso1 / Normopeso)",
+       y = expression(-log[10]~"(padj)"), colour = NULL,
+       title = "Volcano plot (DESeq2)") +
+  theme_bw(base_size = 12) +
+  theme(legend.position = "bottom")
+
+ggsave("volcano.png", width = 7, height = 5, dpi = 300)   # imagen para el póster
+```
+
+**Interpretación:** 9 de los 37 genes cambian significativamente. **LEPR** es el gen más
+significativo y el que más aumenta en Obeso1 (≈ 3 veces), y **MC4R** el que más disminuye
+(≈ 3,3 veces menos). El resto de genes DE presentan cambios moderados (≈ 1,75 veces).
+
+## log2 Fold Change de los 37 genes
+
+Muestra el cambio de expresión de **todos los genes analizados**, ordenados de mayor a menor.
+Las barras de color corresponden a los genes significativos (padj < 0,05).
+
+```{r barras_log2fc, fig.width=7, fig.height=7}
+barras <- vol[order(vol$log2FoldChange), ]
+barras$gen <- factor(barras$gen, levels = barras$gen)   # mantener el orden en el gráfico
+
+ggplot(barras, aes(x = log2FoldChange, y = gen, fill = estado)) +
+  geom_col(width = 0.7) +
+  geom_vline(xintercept = 0, colour = "grey40") +
+  # los genes sin cambio (log2FC = 0) no tienen barra: se marcan con un punto gris
+  geom_point(data = barras[barras$estado == "No significativo", ],
+             aes(x = 0, y = gen), colour = "grey55", size = 1.8, inherit.aes = FALSE) +
+  scale_fill_manual(values = c("Mayor en Obeso1" = "#D55E00",
+                               "Menor en Obeso1" = "#0072B2",
+                               "No significativo" = "grey55"), drop = FALSE) +
+  labs(x = "log2 Fold Change (Obeso1 / Normopeso)", y = NULL, fill = NULL,
+       title = "Cambio de expresión de los 37 genes (DESeq2)",
+       subtitle = "Punto gris: gen sin cambio (log2FC = 0)") +
+  theme_bw(base_size = 11) +
+  theme(legend.position = "bottom", panel.grid.major.y = element_blank())
+
+ggsave("barras_log2FC.png", width = 7, height = 7, dpi = 300)
+```
+
+**Interpretación:** los genes que aumentan en Obeso1 (LEPR, POMC, PCSK1, SH2B1) y los que
+disminuyen (MC4R, LEP, BDNF, NTRK2, CADM2) se reparten en las dos direcciones, y los 28 genes
+restantes no muestran ningún cambio (log2FC = 0).
+
+## PCA (análisis de componentes principales)
+
+Resume la expresión de los 37 genes en dos ejes (PC1 y PC2) para ver **qué muestras se
+parecen entre sí**. Si los grupos se separan, la diferencia entre Obeso1 y Normopeso es
+la principal fuente de variación. El porcentaje de cada eje indica cuánta variación explica.
+
+```{r pca}
+# log2 para que los genes muy expresados no dominen el análisis
+log_norm <- log2(norm + 1)
+
+# prcomp espera las muestras en filas, por eso se transpone con t()
+pca <- prcomp(t(log_norm))
+var_exp <- round(100 * pca$sdev^2 / sum(pca$sdev^2), 1)
+
+pca_df <- data.frame(PC1 = pca$x[, 1], PC2 = pca$x[, 2],
+                     Muestra = sub("Simpson", "", rownames(pca$x)),
+                     Grupo = grupos$Grupo)
+
+# Muestras con perfiles idénticos (datos simulados) caen en el mismo punto:
+# se juntan sus nombres en una sola etiqueta
+pca_df$x <- round(pca_df$PC1, 3)
+pca_df$y <- round(pca_df$PC2, 3)
+etiq_pca <- aggregate(Muestra ~ x + y + Grupo, data = pca_df, FUN = paste, collapse = " y ")
+etiq_pca$n <- aggregate(Muestra ~ x + y + Grupo, data = pca_df, FUN = length)$Muestra
+etiq_pca$etiqueta <- ifelse(etiq_pca$n > 1,
+                            paste0(etiq_pca$Muestra, "\n(", etiq_pca$n, " muestras superpuestas)"),
+                            etiq_pca$Muestra)
+
+ggplot(etiq_pca, aes(x = x, y = y, colour = Grupo)) +
+  geom_point(aes(size = factor(n))) +
+  geom_text(aes(label = etiqueta), vjust = -0.9, lineheight = 0.9, size = 3.5, show.legend = FALSE) +
+  scale_size_manual(values = c("1" = 4, "2" = 7), name = "Nº de muestras") +
+  scale_x_continuous(expand = expansion(mult = 0.35)) +
+  scale_colour_manual(values = c(Normopeso = "#009E73", Obeso1 = "#E69F00")) +
+  scale_y_continuous(expand = expansion(mult = 0.2)) +
+  labs(x = paste0("PC1 (", var_exp[1], " %)"),
+       y = paste0("PC2 (", var_exp[2], " %)"),
+       title = "PCA de las muestras",
+       subtitle = "5 muestras: los perfiles idénticos se superponen en el mismo punto") +
+  theme_bw(base_size = 12)
+
+ggsave("PCA.png", width = 7, height = 5, dpi = 300)
+```
+
+```{r pca_tabla}
+knitr::kable(pca_df[, c("Muestra", "Grupo", "PC1", "PC2")], digits = 3, row.names = FALSE,
+             caption = "Coordenadas de cada muestra en la PCA.")
+```
+
+**Interpretación:** PC1 explica el `r var_exp[1]` % de la variación y separa completamente
+Obeso1 de Normopeso, por lo que el grupo es la principal fuente de variación. Abraham y Homer
+tienen perfiles idénticos, al igual que Bart y Maggie; Lisa se separa ligeramente en PC2 por sus
+valores de LEPR y MC4R. Esta ausencia de variabilidad dentro de cada grupo refleja el carácter
+simulado de los datos y no la variabilidad biológica esperable en muestras reales.
+
+## Heatmap de los genes diferencialmente expresados
+
+Cada fila es un gen DE y cada columna una muestra. Los colores son **z-scores por gen**:
+rojo = expresión por encima de la media de ese gen; azul = por debajo. Permite ver de un
+vistazo qué genes suben y bajan en cada grupo.
+
+```{r heatmap, fig.height=4.5}
+mat <- log2(norm[genes_de, ] + 1)
+
+# Anotación de columnas: barra de color con el grupo de cada muestra
+anot <- data.frame(Grupo = grupos$Grupo, row.names = colnames(norm))
+colores <- list(Grupo = c(Normopeso = "#009E73", Obeso1 = "#E69F00"))
+
+hm <- pheatmap(mat,
+               scale = "row",            # z-score por gen
+               cluster_cols = FALSE,     # mantener las muestras ordenadas por grupo
+               annotation_col = anot,
+               annotation_colors = colores,
+               labels_col = sub("Simpson", "", colnames(mat)),
+               main = "Genes diferencialmente expresados (z-score)")
+
+# Guardar para el póster
+png("heatmap.png", width = 7, height = 4.5, units = "in", res = 300)
+grid::grid.draw(hm$gtable)
+invisible(dev.off())
+```
+
+**Interpretación:** el agrupamiento jerárquico separa los genes en dos bloques: LEPR, SH2B1,
+PCSK1 y POMC, más expresados en Obeso1, y MC4R, NTRK2, LEP, BDNF y CADM2, menos expresados.
+El patrón es homogéneo dentro de cada grupo.
+
+## Enriquecimiento funcional (Reactome)
+
+Comprueba si los genes DE están **sobrerrepresentados en rutas biológicas** de la base de
+datos Reactome. Primero se convierten los nombres de los genes (símbolos) a identificadores
+Entrez, que es lo que usa Reactome.
+
+```{r reactome, results='asis', fig.width=8, fig.height=6}
+library(clusterProfiler)
+library(ReactomePA)
+library(org.Hs.eg.db)
+library(enrichplot)
+
+# Símbolo del gen -> identificador Entrez
+ids <- bitr(genes_de, fromType = "SYMBOL", toType = "ENTREZID", OrgDb = org.Hs.eg.db)
+
+reac <- enrichPathway(gene = ids$ENTREZID, organism = "human",
+                      pvalueCutoff = 0.05, readable = TRUE)
+
+reac_tabla <- if (is.null(reac)) data.frame() else as.data.frame(reac)
+
+if (nrow(reac_tabla) > 0) {
+  print(knitr::kable(reac_tabla[, c("Description", "GeneRatio", "p.adjust", "geneID")],
+                     digits = 4, row.names = FALSE))
+  print(dotplot(reac, showCategory = 8, label_format = 45) +
+          ggtitle("Rutas Reactome enriquecidas") +
+          theme(axis.text.y = element_text(size = 10)))
+  ggsave("reactome.png", width = 8, height = 6, dpi = 300)
+} else {
+  cat("No se encontraron rutas Reactome significativas (p.adjust < 0,05).")
+}
+```
+
+Como universo de referencia se usa el genoma humano completo. Al partir de un panel de solo
+37 genes seleccionados por su relación con la obesidad, el enriquecimiento confirma rutas
+esperables y debe interpretarse con cautela.
+
+### Rutas Reactome enriquecidas (gráfico de barras)
+
+Cada barra es una ruta. La longitud indica su significación (−log10 del p ajustado; la línea
+discontinua marca p.adjust = 0,05). El color indica si los genes de la ruta **suben** o **bajan**
+en Obeso1, y a la derecha de cada barra aparecen los genes implicados.
+
+```{r reactome_barras, fig.width=9, fig.height=6}
+if (nrow(reac_tabla) > 0) {
+
+  # Las 10 rutas más significativas
+  top <- head(reac_tabla[order(reac_tabla$p.adjust), ], 10)
+
+  # Dirección de los genes de cada ruta según DESeq2
+  genes_up <- rownames(res_deseq2)[which(res_deseq2$padj < 0.05 & res_deseq2$log2FoldChange > 0)]
+  top$Direccion <- sapply(strsplit(top$geneID, "/"), function(g) {
+    n_up <- sum(g %in% genes_up)
+    n_down <- length(g) - n_up
+    if (n_up > 0 & n_down > 0) "Genes que suben y bajan"
+    else if (n_up > 0) "Genes que suben en Obeso1"
+    else "Genes que bajan en Obeso1"
+  })
+
+  # Ordenar: la ruta más significativa arriba
+  top$Description <- factor(top$Description, levels = rev(top$Description))
+  partir <- function(x) vapply(x, function(s) paste(strwrap(s, 40), collapse = "\n"), character(1))
+
+  p_reac <- ggplot(top, aes(x = -log10(p.adjust), y = Description, fill = Direccion)) +
+    geom_col(width = 0.7) +
+    geom_text(aes(label = gsub("/", ", ", geneID)), hjust = -0.05, size = 3.2) +
+    geom_vline(xintercept = -log10(0.05), linetype = "dashed", colour = "grey40") +
+    scale_fill_manual(values = c("Genes que suben en Obeso1" = "#D55E00",
+                                 "Genes que bajan en Obeso1" = "#0072B2",
+                                 "Genes que suben y bajan" = "#8E6BB0")) +
+    scale_y_discrete(labels = partir) +
+    scale_x_continuous(expand = expansion(mult = c(0, 0.35))) +
+    labs(x = expression(-log[10]~"(p ajustado)"), y = NULL, fill = NULL,
+         title = "Rutas Reactome enriquecidas en los genes DE") +
+    theme_bw(base_size = 11) +
+    theme(legend.position = "bottom", panel.grid.major.y = element_blank())
+
+  print(p_reac)
+  ggsave("reactome_barras.png", p_reac, width = 9, height = 6, dpi = 300)
+}
+```
+
+**Interpretación:** la ruta más enriquecida es **Signaling by Leptin** (LEPR, SH2B1, LEP),
+seguida del metabolismo y biosíntesis de hormonas peptídicas (PCSK1, POMC, LEP) y la
+señalización BDNF/TrkB (NTRK2). El análisis de enriquecimiento no tiene en cuenta la dirección
+del cambio: dentro de la vía de la leptina, la disminución de LEP junto al aumento de su receptor
+(LEPR) y de SH2B1 sugiere una respuesta compensatoria, mientras que el aumento de POMC con
+descenso de MC4R apunta a un bloqueo de la señal de saciedad a nivel del receptor.
+
+## Enriquecimiento funcional (Gene Ontology)
+
+Igual que con Reactome, pero con los términos de **Gene Ontology – Proceso Biológico (BP)**.
+Se eliminan los términos redundantes (muy parecidos entre sí) con `simplify()`.
+
+```{r go, fig.width=9, fig.height=6}
+genes_up <- rownames(res_deseq2)[which(res_deseq2$padj < 0.05 & res_deseq2$log2FoldChange > 0)]
+partir <- function(x) vapply(x, function(s) paste(strwrap(s, 40), collapse = "\n"), character(1))
+
+go <- enrichGO(gene = ids$ENTREZID, OrgDb = org.Hs.eg.db, ont = "BP",
+               pvalueCutoff = 0.05, readable = TRUE)
+if (!is.null(go) && nrow(as.data.frame(go)) > 0) go <- simplify(go, cutoff = 0.7)
+
+go_tabla <- if (is.null(go)) data.frame() else as.data.frame(go)
+
+if (nrow(go_tabla) > 0) {
+  top_go <- head(go_tabla[order(go_tabla$p.adjust), ], 10)
+  top_go$Direccion <- sapply(strsplit(top_go$geneID, "/"), function(g) {
+    n_up <- sum(g %in% genes_up)
+    n_down <- length(g) - n_up
+    if (n_up > 0 & n_down > 0) "Genes que suben y bajan"
+    else if (n_up > 0) "Genes que suben en Obeso1"
+    else "Genes que bajan en Obeso1"
+  })
+  top_go$Description <- factor(top_go$Description, levels = rev(top_go$Description))
+
+  p_go <- ggplot(top_go, aes(x = -log10(p.adjust), y = Description, fill = Direccion)) +
+    geom_col(width = 0.7) +
+    geom_text(aes(label = gsub("/", ", ", geneID)), hjust = -0.05, size = 3.2) +
+    geom_vline(xintercept = -log10(0.05), linetype = "dashed", colour = "grey40") +
+    scale_fill_manual(values = c("Genes que suben en Obeso1" = "#D55E00",
+                                 "Genes que bajan en Obeso1" = "#0072B2",
+                                 "Genes que suben y bajan" = "#8E6BB0")) +
+    scale_y_discrete(labels = partir) +
+    scale_x_continuous(expand = expansion(mult = c(0, 0.45))) +
+    labs(x = expression(-log[10]~"(p ajustado)"), y = NULL, fill = NULL,
+         title = "Procesos biológicos (GO:BP) enriquecidos en los genes DE") +
+    theme_bw(base_size = 11) +
+    theme(legend.position = "bottom", panel.grid.major.y = element_blank())
+
+  print(p_go)
+  ggsave("GO_barras.png", p_go, width = 9, height = 6, dpi = 300)
+} else {
+  cat("No se encontraron términos GO significativos (p.adjust < 0,05).")
+}
+```
+
+**Interpretación:** los procesos más enriquecidos están directamente relacionados con el
+fenotipo de obesidad: **conducta alimentaria** (*feeding behavior*), **regulación negativa del
+apetito** y **respuesta a la ingesta** (MC4R, POMC, LEP, LEPR), además de la **respuesta celular
+a la leptina** (LEPR, LEP). También aparece la **remodelación ósea** (LEPR, MC4R, LEP), coherente
+con el papel conocido de la leptina y la vía melanocortina en el metabolismo óseo. Todos los
+términos combinan genes que suben y bajan, lo que refuerza que la vía leptina–melanocortina,
+que controla la saciedad, está desregulada en varios puntos en el grupo Obeso1.
+
+# Información de la sesión
+
+```{r session}
+sessionInfo()
+```
