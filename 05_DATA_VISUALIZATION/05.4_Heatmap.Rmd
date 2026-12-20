@@ -1,0 +1,42 @@
+# Heatmap of Differentially Expressed Genes 
+
+A heatmap was generated using normalized gene expression data to visualize differentially expressed genes between obese and normal-weight samples. 
+
+Gene expression values were log2-transformed and standardized using row-wise z-scores. 
+
+Each row represents a gene, while each column corresponds to a sample. 
+
+Red indicates expression above the gene's mean, whereas blue indicates expression below the mean. 
+
+This visualization allows the identification of expression patterns and differences between the experimental groups. 
+
+# CODE
+
+Cada fila es un gen DE y cada columna una muestra. Los colores son **z-scores por gen**:
+rojo = expresión por encima de la media de ese gen; azul = por debajo. Permite ver de un
+vistazo qué genes suben y bajan en cada grupo.
+
+```{r heatmap, fig.height=4.5}
+mat <- log2(norm[genes_de, ] + 1)
+
+# Anotación de columnas: barra de color con el grupo de cada muestra
+anot <- data.frame(Grupo = grupos$Grupo, row.names = colnames(norm))
+colores <- list(Grupo = c(Normopeso = "#009E73", Obeso1 = "#E69F00"))
+
+hm <- pheatmap(mat,
+               scale = "row",            # z-score por gen
+               cluster_cols = FALSE,     # mantener las muestras ordenadas por grupo
+               annotation_col = anot,
+               annotation_colors = colores,
+               labels_col = sub("Simpson", "", colnames(mat)),
+               main = "Genes diferencialmente expresados (z-score)")
+
+# Guardar para el póster
+png("heatmap.png", width = 7, height = 4.5, units = "in", res = 300)
+grid::grid.draw(hm$gtable)
+invisible(dev.off())
+```
+
+**Interpretación:** el agrupamiento jerárquico separa los genes en dos bloques: LEPR, SH2B1,
+PCSK1 y POMC, más expresados en Obeso1, y MC4R, NTRK2, LEP, BDNF y CADM2, menos expresados.
+El patrón es homogéneo dentro de cada grupo.
