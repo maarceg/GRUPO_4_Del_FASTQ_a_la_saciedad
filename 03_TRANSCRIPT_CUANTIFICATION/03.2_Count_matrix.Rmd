@@ -1,0 +1,24 @@
+# Count Matrix (tximport)
+
+Transcript-level quantification results obtained with Salmon were imported using the R package tximport.
+A total of 706 transcripts corresponding to 37 genes were aggregated into gene-level counts using the Transcript-to-Gene mapping file.
+
+This process generated a count matrix containing 37 genes across 8 samples, providing the input data for subsequent differential gene expression analysis.
+
+# CODE
+
+Cada gen tiene varios transcritos (706 transcritos para 37 genes). Salmon reparte las lecturas
+que mapean en varias isoformas mediante un algoritmo EM, y tximport suma los conteos de todas las
+isoformas de cada gen usando `Transcrito_a_Gen.tsv`, obteniendo una matriz de 37 genes × 8 muestras.
+
+```{r tximport}
+library(tximport)
+
+files <- file.path("Quant", design$Sample, "quant.sf")
+names(files) <- design$Sample
+tx2gene <- read.delim("Transcrito_a_Gen.tsv", header = FALSE, col.names = c("TXNAME", "GENEID"))
+
+txi <- tximport(files, type = "salmon", tx2gene = tx2gene)
+write.csv(round(txi$counts), "matriz_conteos_genes.csv")
+saveRDS(txi, "txi.rds")
+```
