@@ -1,4 +1,4 @@
-#🎯Quality Control 
+# Quality Control 
 
 Quality control of the simulated RNA-seq data was performed using FastQC and MultiQC to assess sequencing quality and detect potential issues.  
 
