@@ -102,5 +102,5 @@ Gene expression patterns were explored using
 visualization techniques such as:
 
 - Principal Component Analysis (PCA).
-- Heatmaps.
+- Heatmap.
 - Differential expression plots.
