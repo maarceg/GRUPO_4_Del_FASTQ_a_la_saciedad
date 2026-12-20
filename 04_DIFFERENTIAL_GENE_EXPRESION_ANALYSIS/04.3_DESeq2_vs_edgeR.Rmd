@@ -1,0 +1,44 @@
+# DESeq2 vs edgeR Comparison
+
+Differential gene expression results obtained with DESeq2 and edgeR were compared to evaluate the consistency between both statistical methods.
+
+The analysis included 37 genes, comparing their log2 fold changes and adjusted p-values.
+
+Statistical significance was assessed using an FDR threshold of 0.05 for both methods.
+
+A comparative table was generated to identify genes showing significant expression differences and evaluate the agreement between DESeq2 and edgeR.
+
+# CODE
+
+```{r comparacion}
+# ------------------------------------------------------------------------------
+#  Comparación de expresión diferencial con DESeq2 y edgeR
+# -------------------------------------------------------------------------------
+
+# Cargar ambas tablas de 37 genes
+edger_df  <- read.csv("edgeR_Obeso1_vs_Normopeso_37genes.csv", row.names = 1)
+deseq2_df <- read.csv("DESeq2_Obeso1_vs_Normopeso.csv", row.names = 1)
+
+# Alinear por los mismos genes
+genes_comunes <- intersect(rownames(edger_df), rownames(deseq2_df))
+
+comp <- data.frame(
+  Gen            = genes_comunes,
+  logFC_edgeR    = edger_df[genes_comunes, "logFC"],
+  log2FC_DESeq2  = deseq2_df[genes_comunes, "log2FoldChange"],
+  FDR_edgeR      = edger_df[genes_comunes, "FDR"],
+  padj_DESeq2    = deseq2_df[genes_comunes, "padj"],
+  Sig_edgeR      = edger_df[genes_comunes, "FDR"] < 0.05,
+  Sig_DESeq2     = deseq2_df[genes_comunes, "padj"] < 0.05
+)
+View(comp)
+
+# Guardar tabla comparativa completa
+write.csv(comp, "comparacion_edgeR_vs_DESeq2_37genes.csv", row.names = FALSE)
+```
+
+```{r comparacion_tabla}
+knitr::kable(comp, digits = 4, row.names = FALSE)
+```
+
+Ambos métodos identifican los mismos 9 genes diferencialmente expresados, con la misma dirección de cambio.
