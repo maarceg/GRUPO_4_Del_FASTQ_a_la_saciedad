@@ -1,0 +1,25 @@
+# CODE
+
+Los gráficos se construyen a partir de los resultados de DESeq2 guardados en CSV, por lo que
+esta sección se puede ejecutar de forma independiente con tres ficheros:
+`DESeq2_Obeso1_vs_Normopeso.csv`, `conteos_normalizados_Obeso1_vs_Normopeso.csv` y `Design.csv`.
+
+```{r graficos_datos}
+library(ggplot2)
+library(pheatmap)
+
+# Resultados de DESeq2: una fila por gen (log2FoldChange, padj...)
+res_deseq2 <- read.csv("DESeq2_Obeso1_vs_Normopeso.csv", row.names = 1)
+
+# Conteos normalizados: una fila por gen, una columna por muestra
+norm <- read.csv("conteos_normalizados_Obeso1_vs_Normopeso.csv", row.names = 1, check.names = FALSE)
+
+# Grupo de cada muestra, en el mismo orden que las columnas de 'norm'
+grupos <- read.csv("Design.csv")
+grupos <- grupos[match(colnames(norm), grupos$Sample), ]
+grupos$Grupo <- sub("Sobrepeso/", "", grupos$Condition)
+
+# Genes significativos (padj < 0,05)
+genes_de <- rownames(res_deseq2)[which(res_deseq2$padj < 0.05)]
+genes_de
+```

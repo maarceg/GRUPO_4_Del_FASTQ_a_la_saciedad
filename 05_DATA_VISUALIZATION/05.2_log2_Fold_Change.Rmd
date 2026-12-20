@@ -1,0 +1,40 @@
+# Log2 Fold Change of 37 Genes 
+
+A bar plot was generated using DESeq2 results to visualize expression changes across all 37 analyzed genes, ordered from highest to lowest log2 fold change. 
+
+Positive values indicate higher expression in the obese group, while negative values indicate lower expression compared to normal-weight samples. 
+
+Statistically significant genes (adjusted p-value < 0.05) were highlighted using different colors. 
+
+Genes without expression changes (log2FC = 0) were represented by grey points instead of bars. 
+
+# CODE
+
+Muestra el cambio de expresión de **todos los genes analizados**, ordenados de mayor a menor.
+Las barras de color corresponden a los genes significativos (padj < 0,05).
+
+```{r barras_log2fc, fig.width=7, fig.height=7}
+barras <- vol[order(vol$log2FoldChange), ]
+barras$gen <- factor(barras$gen, levels = barras$gen)   # mantener el orden en el gráfico
+
+ggplot(barras, aes(x = log2FoldChange, y = gen, fill = estado)) +
+  geom_col(width = 0.7) +
+  geom_vline(xintercept = 0, colour = "grey40") +
+  # los genes sin cambio (log2FC = 0) no tienen barra: se marcan con un punto gris
+  geom_point(data = barras[barras$estado == "No significativo", ],
+             aes(x = 0, y = gen), colour = "grey55", size = 1.8, inherit.aes = FALSE) +
+  scale_fill_manual(values = c("Mayor en Obeso1" = "#D55E00",
+                               "Menor en Obeso1" = "#0072B2",
+                               "No significativo" = "grey55"), drop = FALSE) +
+  labs(x = "log2 Fold Change (Obeso1 / Normopeso)", y = NULL, fill = NULL,
+       title = "Cambio de expresión de los 37 genes (DESeq2)",
+       subtitle = "Punto gris: gen sin cambio (log2FC = 0)") +
+  theme_bw(base_size = 11) +
+  theme(legend.position = "bottom", panel.grid.major.y = element_blank())
+
+ggsave("barras_log2FC.png", width = 7, height = 7, dpi = 300)
+```
+
+**Interpretación:** los genes que aumentan en Obeso1 (LEPR, POMC, PCSK1, SH2B1) y los que
+disminuyen (MC4R, LEP, BDNF, NTRK2, CADM2) se reparten en las dos direcciones, y los 28 genes
+restantes no muestran ningún cambio (log2FC = 0).

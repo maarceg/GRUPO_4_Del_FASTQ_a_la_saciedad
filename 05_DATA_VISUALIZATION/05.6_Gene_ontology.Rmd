@@ -1,0 +1,64 @@
+# Gene Ontology (GO) 
+
+The functional enrichment analysis using Gene Ontology (GO) identifies the biological processes (BP) in which differentially expressed genes are involved.  
+
+Significant genes are selected based on their adjusted p-value (padj < 0.05),  and the enrichGO function is used with the human gene database.  
+
+The simplify() function is then applied to remove redundant terms, and the 10 most significant biological processes are selected.  
+
+Finally, the contribution of upregulated and downregulated genes to each process is analysed, helping to identify the biological functions potentially affected by the experiment. 
+
+# CODE
+
+Igual que con Reactome, pero con los términos de **Gene Ontology – Proceso Biológico (BP)**.
+Se eliminan los términos redundantes (muy parecidos entre sí) con `simplify()`.
+
+```{r go, fig.width=9, fig.height=6}
+genes_up <- rownames(res_deseq2)[which(res_deseq2$padj < 0.05 & res_deseq2$log2FoldChange > 0)]
+partir <- function(x) vapply(x, function(s) paste(strwrap(s, 40), collapse = "\n"), character(1))
+
+go <- enrichGO(gene = ids$ENTREZID, OrgDb = org.Hs.eg.db, ont = "BP",
+               pvalueCutoff = 0.05, readable = TRUE)
+if (!is.null(go) && nrow(as.data.frame(go)) > 0) go <- simplify(go, cutoff = 0.7)
+
+go_tabla <- if (is.null(go)) data.frame() else as.data.frame(go)
+
+if (nrow(go_tabla) > 0) {
+  top_go <- head(go_tabla[order(go_tabla$p.adjust), ], 10)
+  top_go$Direccion <- sapply(strsplit(top_go$geneID, "/"), function(g) {
+    n_up <- sum(g %in% genes_up)
+    n_down <- length(g) - n_up
+    if (n_up > 0 & n_down > 0) "Genes que suben y bajan"
+    else if (n_up > 0) "Genes que suben en Obeso1"
+    else "Genes que bajan en Obeso1"
+  })
+  top_go$Description <- factor(top_go$Description, levels = rev(top_go$Description))
+
+  p_go <- ggplot(top_go, aes(x = -log10(p.adjust), y = Description, fill = Direccion)) +
+    geom_col(width = 0.7) +
+    geom_text(aes(label = gsub("/", ", ", geneID)), hjust = -0.05, size = 3.2) +
+    geom_vline(xintercept = -log10(0.05), linetype = "dashed", colour = "grey40") +
+    scale_fill_manual(values = c("Genes que suben en Obeso1" = "#D55E00",
+                                 "Genes que bajan en Obeso1" = "#0072B2",
+                                 "Genes que suben y bajan" = "#8E6BB0")) +
+    scale_y_discrete(labels = partir) +
+    scale_x_continuous(expand = expansion(mult = c(0, 0.45))) +
+    labs(x = expression(-log[10]~"(p ajustado)"), y = NULL, fill = NULL,
+         title = "Procesos biológicos (GO:BP) enriquecidos en los genes DE") +
+    theme_bw(base_size = 11) +
+    theme(legend.position = "bottom", panel.grid.major.y = element_blank())
+
+  print(p_go)
+  ggsave("GO_barras.png", p_go, width = 9, height = 6, dpi = 300)
+} else {
+  cat("No se encontraron términos GO significativos (p.adjust < 0,05).")
+}
+```
+
+**Interpretación:** los procesos más enriquecidos están directamente relacionados con el
+fenotipo de obesidad: **conducta alimentaria** (*feeding behavior*), **regulación negativa del
+apetito** y **respuesta a la ingesta** (MC4R, POMC, LEP, LEPR), además de la **respuesta celular
+a la leptina** (LEPR, LEP). También aparece la **remodelación ósea** (LEPR, MC4R, LEP), coherente
+con el papel conocido de la leptina y la vía melanocortina en el metabolismo óseo. Todos los
+términos combinan genes que suben y bajan, lo que refuerza que la vía leptina–melanocortina,
+que controla la saciedad, está desregulada en varios puntos en el grupo Obeso1.

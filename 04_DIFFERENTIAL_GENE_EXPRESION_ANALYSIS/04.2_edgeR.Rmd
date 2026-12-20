@@ -1,0 +1,74 @@
+# Differential Expression Analysis with edgeR
+
+Differential gene expression analysis was performed using edgeR to compare obese (Obeso1) and normal-weight (Normopeso) samples.
+
+Statistical significance was assessed using the Benjamini-Hochberg correction (FDR < 0.05).
+
+A total of 9 genes were identified as significantly differentially expressed among the 37 analyzed genes.
+
+LEPR and PCSK1 showed increased expression in the obese group, while MC4R, BDNF, LEP and NTRK2 showed decreased expression.
+
+These genes are involved in biological processes related to appetite regulation, energy balance and obesity-associated signaling pathways.
+
+# CODE
+
+```{r edger}
+# -------------------------------------------------------------------------------
+#  Análisis de expresión diferenciar con edgeR
+# -------------------------------------------------------------------------------
+
+# BiocManager:: install("edgeR")
+library(edgeR)
+
+# 1. Cargar matriz de conteos y metadatos, y preparación de estas --------------
+counts <- read.csv("matriz_conteos_genes.csv")
+head(counts)
+
+rownames(counts) <- counts$X
+counts <- counts[,-1]
+head(counts)
+counts <- counts[, -c(3,7,8)] # Eliminar datos Obesos2
+
+metadata <- read.csv("Design.csv")
+head(metadata)
+
+rownames(metadata) <- metadata$Sample
+metadata <- metadata[-c(3, 7, 8),] # Borrar datos de Obesos2
+metadata <- metadata[,2, drop = FALSE] # Eliminar columnas innecesarias 'Edad' y 'Sexo'.
+head(metadata)
+metadata$Condition[metadata$Condition == "Sobrepeso/Obeso1"] = "Obeso1" # Acortar nombre
+metadata$Condition = factor(metadata$Condition, levels = c("Normopeso", "Obeso1")) # Factorizar
+
+## Info recopilada hasta ahora
+cat("Nº de genes: ", nrow(counts), "\n")
+cat("Nº de muestras: ", nrow(metadata), "\n")
+print(table(metadata$Condition)) # Nº de cada Condición
+
+# 2. Crear objeto DGEList y normalizar por TMM ---------------------------------
+dge <- DGEList(counts = counts, group = metadata$Condition)
+
+dge <- calcNormFactors(dge)  # Normalización por Trimmed Mean of M-values
+dge$samples # Comprobación tamaños de librería y factores de normalización
+
+# 3. Estimación de dispersión --------------------------------------------------
+
+design <- model.matrix(~ Condition, data = metadata)
+dge <- estimateDisp(dge, design = design)
+
+# Prueba estadística con el modelo lineal generalizado
+fit <- glmFit(dge, design = design)
+lrt <- glmLRT(fit, coef = 2)
+
+# 4. Extraer resultados y guardar ----------------------------------------------
+# Todos los genes
+res_todos <- topTags(lrt, n = Inf, adjust.method = "BH")$table
+print(res_todos)
+
+write.csv(res_todos, "edgeR_Obeso1_vs_Normopeso_37genes.csv")
+
+# Los genes más significativos
+res <- topTags(lrt, n = Inf, adjust.method = "BH", p.value = 0.05)
+print(res)
+
+write.csv(res, "edgeR_Obeso1_vs_Normopeso.csv")
+```

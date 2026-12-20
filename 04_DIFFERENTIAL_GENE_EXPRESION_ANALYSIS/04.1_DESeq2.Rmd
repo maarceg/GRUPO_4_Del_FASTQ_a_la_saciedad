@@ -1,0 +1,43 @@
+# Differential Expression Analysis with DESeq2
+
+Differential gene expression analysis was performed using DESeq2 to compare obese (Obeso1) and normal-weight (Normopeso) samples.
+
+Gene counts were normalized to account for differences in sequencing depth, and gene-specific dispersion estimates were calculated.
+
+Due to the extremely low variability of the simulated dataset, the standard DESeq2 dispersion estimation procedure did not converge.
+
+Therefore, gene-wise dispersion estimates were used to perform the Wald statistical test.
+
+Differential expression results and normalized counts were exported for further analysis.
+
+# CODE
+
+```{r deseq2}
+library(DESeq2)
+
+design$Grupo <- factor(sub("Sobrepeso/", "", design$Condition), levels = c("Normopeso", "Obeso1", "Obeso2"))
+keep <- design$Grupo %in% c("Obeso1", "Normopeso")
+txi_sub <- txi
+for (x in c("abundance", "counts", "length")) txi_sub[[x]] <- txi[[x]][, keep]
+coldata <- design[keep, ]
+rownames(coldata) <- coldata$Sample
+coldata$Grupo <- droplevels(coldata$Grupo)
+
+dds2 <- DESeqDataSetFromMatrix(round(txi_sub$counts), colData = coldata, design = ~ Grupo)
+dds2 <- estimateSizeFactors(dds2)
+dds2 <- estimateDispersionsGeneEst(dds2)
+dispersions(dds2) <- mcols(dds2)$dispGeneEst
+dds2 <- nbinomWaldTest(dds2)
+res2 <- results(dds2, contrast = c("Grupo", "Obeso1", "Normopeso"))
+
+write.csv(as.data.frame(res2[order(res2$padj), ]), "DESeq2_Obeso1_vs_Normopeso.csv")
+write.csv(counts(dds2, normalized = TRUE), "conteos_normalizados_Obeso1_vs_Normopeso.csv")
+saveRDS(dds2, "dds2.rds")
+```
+
+Al ser datos simulados, las dispersiones son casi nulas y el ajuste estándar de DESeq2 no converge;
+por eso se usan las dispersiones estimadas para cada gen.
+
+```{r deseq2_tabla}
+knitr::kable(as.data.frame(res2[which(res2$padj < 0.05), ]), digits = 4)
+```
