@@ -1,0 +1,9 @@
+# Functional Enrichment Analysis (Reactome) 
+
+Functional enrichment analysis was performed using ReactomePA to investigate biological pathways associated with differentially expressed genes. 
+
+Gene symbols were converted into Entrez identifiers using the org.Hs.eg.db annotation database. 
+
+Pathway enrichment was evaluated using an adjusted p-value threshold of 0.05.   
+
+Significantly enriched pathways, when identified, were visualized using a dot plot to explore  potential biological processes associated with obesity-related gene expression changes. 
