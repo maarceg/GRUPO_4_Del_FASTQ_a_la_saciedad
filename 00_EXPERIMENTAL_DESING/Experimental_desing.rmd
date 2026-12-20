@@ -1,0 +1,8 @@
+# Diseño experimental
+
+Comparación **Obeso1** (Abraham y Homer Simpson) vs **Normopeso** (Bart, Lisa y Maggie Simpson).
+
+```{r diseno}
+design <- read.csv("Design.csv")
+knitr::kable(design)
+```
