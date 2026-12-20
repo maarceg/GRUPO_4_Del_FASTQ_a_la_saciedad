@@ -5,3 +5,14 @@ Quality control of the simulated RNA-seq data was performed using FastQC and Mul
 Approximately 1,300 reads per file were analyzed, showing high sequencing quality (Phred score ~36) and low adapter contamination (<2%).  
 
 Based on these results, read trimming was considered unnecessary, and the sequences were retained for subsequent analysis. 
+
+# Code
+
+```{bash, eval=FALSE}
+conda create -n simpsons -c conda-forge -c bioconda fastqc multiqc salmon bbmap
+conda activate simpsons
+
+mkdir -p QC/fastqc
+fastqc Fastqs/*.fastq.gz --outdir QC/fastqc -t 4
+multiqc QC/fastqc --outdir QC/multiqc
+```
