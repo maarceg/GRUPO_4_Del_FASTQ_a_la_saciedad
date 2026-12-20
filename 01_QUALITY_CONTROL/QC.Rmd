@@ -6,7 +6,7 @@ Approximately 1,300 reads per file were analyzed, showing high sequencing qualit
 
 Based on these results, read trimming was considered unnecessary, and the sequences were retained for subsequent analysis. 
 
-# Code
+# CODE
 
 ```{bash, eval=FALSE}
 conda create -n simpsons -c conda-forge -c bioconda fastqc multiqc salmon bbmap
