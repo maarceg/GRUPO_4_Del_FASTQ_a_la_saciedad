@@ -1,0 +1,28 @@
+# Paired-End Read Synchronization 
+
+Paired-end reads (R1 and R2) were initially found to be incorrectly ordered. 
+
+BBTools (repair.sh) was used to synchronize the reads and restore the correct pairing between forward and reverse sequences. 
+
+After synchronization, approximately 1,256–1,264 read pairs per sample were obtained, ensuring properly paired reads for subsequent RNA-seq analysis. 
+
+# CODE
+
+Los ficheros R1 y R2 no estaban en el mismo orden:
+
+```{bash, eval=FALSE}
+paste <(gzcat Fastqs/AbrahamSimpson_R1.fastq.gz | awk 'NR%4==1' | sed 's#/1$##') \
+      <(gzcat Fastqs/AbrahamSimpson_R2.fastq.gz | awk 'NR%4==1' | sed 's#/2$##') \
+  | awk '$1!=$2 {print NR": "$0}' | head -3
+```
+
+```{bash, eval=FALSE}
+mkdir -p Repaired
+for m in AbrahamSimpson BartSimpson HomerSimpson LisaSimpson MaggieSimpson MargeSimpson PattyBouvier SelmaBouvier; do
+  repair.sh in1=Fastqs/${m}_R1.fastq.gz in2=Fastqs/${m}_R2.fastq.gz \
+            out1=Repaired/${m}_R1.fastq.gz out2=Repaired/${m}_R2.fastq.gz \
+            outs=Repaired/${m}_singletons.fastq.gz repair overwrite=t 2>&1 | grep -E "Pairs|Singletons"
+done
+```
+
+1.256–1.264 pares por muestra.
