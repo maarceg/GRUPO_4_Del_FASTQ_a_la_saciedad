@@ -1,0 +1,59 @@
+# Volcano plot
+
+A volcano plot was generated using DESeq2 results to visualize differential gene expression between obese and normal-weight samples. 
+
+The X-axis represents the log2 fold change, indicating increased or decreased gene expression, while the Y-axis represents statistical significance (-log10 adjusted p-value).   
+
+Genes were classified according to their expression changes using an adjusted p-value threshold of 0.05.  
+
+Due to the simulated nature of the dataset, several genes share identical expression values and overlap at the same position in the plot. 
+
+# CODE
+
+Cada punto es un gen. El eje X indica **cuánto cambia** (log2 Fold Change: positivo = más
+expresado en Obeso1; negativo = menos expresado) y el eje Y **cuán significativo es el cambio**
+(−log10 del padj: cuanto más arriba, más significativo). La línea discontinua marca padj = 0,05.
+Como los datos son simulados, los genes sin cambio tienen exactamente los mismos conteos en
+todas las muestras (log2FC = 0, padj ≈ 1) y se superponen en un único punto.
+
+```{r volcano}
+vol <- res_deseq2
+vol$gen <- rownames(vol)
+vol <- vol[!is.na(vol$padj), ]
+
+# Clasificar cada gen según su cambio
+vol$estado <- "No significativo"
+vol$estado[vol$padj < 0.05 & vol$log2FoldChange > 0] <- "Mayor en Obeso1"
+vol$estado[vol$padj < 0.05 & vol$log2FoldChange < 0] <- "Menor en Obeso1"
+
+# Varios genes tienen exactamente los mismos valores (datos simulados) y sus puntos se
+# superponen: se juntan sus nombres en una sola etiqueta para que no se pisen
+sig <- vol[vol$padj < 0.05, ]
+sig$x <- round(sig$log2FoldChange, 3)
+sig$y <- signif(sig$padj, 4)
+etiquetas <- aggregate(gen ~ x + y, data = sig, FUN = paste, collapse = ", ")
+
+ggplot(vol, aes(x = log2FoldChange, y = -log10(padj), colour = estado)) +
+  geom_hline(yintercept = -log10(0.05), linetype = "dashed", colour = "grey40") +
+  geom_vline(xintercept = 0, colour = "grey80") +
+  geom_point(size = 3, alpha = 0.8) +
+  geom_text(data = etiquetas, aes(x = x, y = -log10(y), label = gen),
+            inherit.aes = FALSE, vjust = -0.9, size = 3.2) +
+  annotate("text", x = 0, y = 0, vjust = -1.2, size = 3.2, colour = "grey30",
+           label = paste(sum(vol$estado == "No significativo"), "genes sin cambio")) +
+  scale_colour_manual(values = c("Mayor en Obeso1" = "#D55E00",
+                                 "Menor en Obeso1" = "#0072B2",
+                                 "No significativo" = "grey60")) +
+  scale_y_continuous(expand = expansion(mult = c(0.02, 0.12))) +
+  labs(x = "log2 Fold Change (Obeso1 / Normopeso)",
+       y = expression(-log[10]~"(padj)"), colour = NULL,
+       title = "Volcano plot (DESeq2)") +
+  theme_bw(base_size = 12) +
+  theme(legend.position = "bottom")
+
+ggsave("volcano.png", width = 7, height = 5, dpi = 300)   # imagen para el póster
+```
+
+**Interpretación:** 9 de los 37 genes cambian significativamente. **LEPR** es el gen más
+significativo y el que más aumenta en Obeso1 (≈ 3 veces), y **MC4R** el que más disminuye
+(≈ 3,3 veces menos). El resto de genes DE presentan cambios moderados (≈ 1,75 veces).
